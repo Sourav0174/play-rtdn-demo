@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "157089249317",
+    "project_id": "play-rtdn-demo-52b8a",
+    "storage_bucket": "play-rtdn-demo-52b8a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:157089249317:android:0ee0dd9e46635ce3c7e7cc",
+        "android_client_info": {
+          "package_name": "com.sourav.papertrade"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCEfKWuPYsul-HSVdMCK0XQMnl69_J4tfw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

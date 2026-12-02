@@ -1,0 +1,111 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: subscriptions
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Authenticated owner may read (get) only their own document.
+//         Collection listing and all client writes are denied; Cloud
+//         Functions write entitlements exclusively via Firebase Admin SDK.
+// Fields:
+//   - userId: string (required, immutable, must match {uid})
+//   - packageName: string (required, Android package name)
+//   - productId: string (required, Google Play subscription product ID)
+//   - basePlanId: string or null (optional/nullable, Play base plan ID)
+//   - offerId: string or null (optional/nullable, Play offer ID)
+//   - status: string (required, enum: ACTIVE, IN_GRACE_PERIOD, CANCELED,
+//                     ON_HOLD, PAUSED, EXPIRED, PENDING,
+//                     PENDING_PURCHASE_CANCELED, UNVERIFIED)
+//   - playSubscriptionState: string (required, raw Play Subscriptions v2 state)
+//   - entitled: bool (required, derived entitlement flag)
+//   - autoRenewing: bool (required)
+//   - expiryTimeMillis: int or null (optional/nullable, epoch ms)
+//   - acknowledgementState: string (required, Play acknowledgement state)
+//   - acknowledgementResult: string (required, enum: ACKNOWLEDGED, PENDING,
+//                                    ACKNOWLEDGEMENT_FAILED, NOT_REQUIRED)
+//   - latestOrderId: string or null (optional/nullable, latest Play order ID)
+//   - tokenHash: string (required, SHA-256 hex digest of purchase token)
+//   - isTestPurchase: bool (required)
+//   - verifiedAt: string (required, ISO 8601 server verification timestamp)
+//   - updatedAt: string or timestamp (required, server update time)
+//
+// Collection: purchaseTokenMappings
+// Document ID: {tokenHash} (SHA-256 hex digest of the purchase token; raw
+//              purchase tokens are never stored as document IDs or fields)
+// Access: Backend-only ownership mapping written exclusively by Cloud
+//         Functions via Firebase Admin SDK inside a Firestore transaction to
+//         enforce single-owner protection. All client reads and writes are
+//         denied.
+// Fields:
+//   - tokenHash: string (required, immutable, SHA-256 hex digest matching doc ID)
+//   - userId: string (required, immutable, Firebase Auth UID of token owner)
+//   - packageName: string (required, Android package name)
+//   - productId: string (required, Google Play subscription product ID)
+//   - latestOrderId: string or null (optional/nullable, latest Play order ID)
+//   - createdAt: string (required, immutable, ISO 8601 creation timestamp)
+//   - updatedAt: string (required, ISO 8601 update timestamp)
+//
+// Collection: rtdn_demo_events
+// Document ID: {eventId} (Pub/Sub messageId or auto-generated ID)
+// Access: Backend-only event/audit log written by Cloud Functions via
+//         Firebase Admin SDK. All client reads and writes are denied.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is made by an authenticated Firebase user.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document keyed by userId.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Server-verified Google Play subscription entitlements.
+    match /subscriptions/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Backend-only purchase token hash to user ownership mapping.
+    // tokenHash is a SHA-256 hex digest of the purchase token (never raw
+    // tokens), storing { tokenHash, userId, packageName, productId,
+    // latestOrderId, createdAt, updatedAt }, and is written exclusively by
+    // Cloud Functions via Firebase Admin SDK inside a transaction to enforce
+    // single-owner protection.
+    match /purchaseTokenMappings/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // Backend-only audit/event log for RTDN Pub/Sub and verification calls.
+    match /rtdn_demo_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    // Deny all reads and writes to any other collection or subcollection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
