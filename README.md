@@ -4,8 +4,8 @@ Standalone Google Play Subscription + Real-Time Developer Notifications (RTDN) d
 
 ## Screenshots
 
-| Account, Entitlement & Available Plan | Subscription Offer & Firebase Config |
-| --- | --- |
+| Account, Entitlement & Available Plan                                                                             | Subscription Offer & Firebase Config                                                              |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | ![Play RTDN Demo — Account, Subscription Entitlement, and Available Monthly Subscription](docs/screenshots/1.png) | ![Play RTDN Demo — Available Subscriptions and Firebase & Package Config](docs/screenshots/2.png) |
 
 ## Prerequisites
@@ -93,14 +93,35 @@ firebase emulators:start --project demo-play-rtdn
 ```
 
 Configured emulator ports in `firebase.json`:
+
 - Emulator UI: `4000`
 - Auth: `9099`
 - Functions: `5001`
 - Firestore: `8080`
 - Pub/Sub: `8085`
 
-## Remaining Live Cloud / Console Steps
+## Live Demo Status
 
-1. **Functions & Firestore Deployment**: Deploy `functions` and `firestore:rules` after ensuring Blaze billing, required GCP APIs (`androidpublisher.googleapis.com`, Cloud Functions/Run/Pub/Sub), and IAM bindings for `play-billing-verifier@play-rtdn-demo-52b8a.iam.gserviceaccount.com` are configured.
-2. **Play Console & RTDN Wiring**: Grant Play Console order/subscription permissions to the verifier service account and point Play Console RTDN notifications to the Cloud Pub/Sub topic (`play-rtdn-notifications`).
-3. **End-to-End Live Purchase Verification**: Complete a live license-tester subscription purchase and verify `verifyPlayPurchase`, `restorePlaySubscription`, and Pub/Sub RTDN delivery end-to-end.
+The standalone demo is deployed and has passed an end-to-end Google Play license-tester subscription test.
+
+### Verified
+
+- Firebase Authentication and Firestore integration.
+- Server-side Google Play subscription verification using the Android Publisher API.
+- Firestore entitlement updates with hashed purchase-token mappings.
+- Purchase acknowledgement after successful verification.
+- Backend subscription restoration implementation (not independently live-tested).
+- Google Play RTDN delivery through Pub/Sub to the deployed Firebase Function.
+- RTDN event processing with fresh Play verification and Firestore entitlement updates.
+- Idempotent RTDN event handling.
+- Dedicated runtime service account with scoped permissions.
+- Release-signed Android App Bundle.
+
+### Validation
+
+- Backend: 40 automated tests passed.
+- Flutter: 24 automated tests passed.
+- `npm run lint`, `npm run build`, and `flutter analyze` completed successfully.
+- Live license-tester purchase and RTDN processing confirmed.
+
+**Scope note:** The live purchase used Google's license-tester environment. No real-money transaction or production customer subscription was tested.

@@ -51,7 +51,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCEfKWuPYsul-HSVdMCK0XQMnl69_J4tfw',
-    appId: '1:157089249317:android:0ee0dd9e46635ce3c7e7cc',
+    appId: '1:157089249317:android:bdd90505e52732adc7e7cc',
     messagingSenderId: '157089249317',
     projectId: 'play-rtdn-demo-52b8a',
     storageBucket: 'play-rtdn-demo-52b8a.firebasestorage.app',

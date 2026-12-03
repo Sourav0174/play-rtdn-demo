@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:157089249317:android:0ee0dd9e46635ce3c7e7cc",
+        "mobilesdk_app_id": "1:157089249317:android:bdd90505e52732adc7e7cc",
         "android_client_info": {
-          "package_name": "com.sourav.papertrade"
+          "package_name": "com.sourav.playrtdndemo"
         }
       },
       "oauth_client": [],

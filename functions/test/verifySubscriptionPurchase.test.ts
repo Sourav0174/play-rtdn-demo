@@ -17,7 +17,7 @@ import {
 import { InMemoryTransactionalFirestore } from "./helpers/mockFirestore.js";
 
 const TEST_CONFIG: PlayConfig = {
-  packageName: "com.sourav.papertrade",
+  packageName: "com.sourav.playrtdndemo",
   allowedProductIds: new Set([
     "papertrade.pro.monthly",
     "papertrade.pro.yearly",

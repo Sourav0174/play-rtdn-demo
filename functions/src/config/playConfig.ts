@@ -8,7 +8,7 @@ export interface PlayConfig {
   readonly maxPurchaseTokenLength: number;
 }
 
-const DEFAULT_PACKAGE_NAME = "com.sourav.papertrade";
+const DEFAULT_PACKAGE_NAME = "com.sourav.playrtdndemo";
 const DEFAULT_PRODUCT_IDS = "papertrade.pro.monthly,papertrade.pro.yearly";
 const DEFAULT_RTDN_TOPIC = "play-rtdn-notifications";
 const DEFAULT_REGION = "us-central1";

@@ -62,7 +62,7 @@ Therefore, `handlePlayRtdn` uses `notificationType` solely for diagnostics/class
 
 Configure in `functions/.env` (for deployment) or `functions/.env.local` (for local emulators); never commit secrets:
 
-- `PLAY_PACKAGE_NAME`: Android application package name (e.g. `com.sourav.papertrade`).
+- `PLAY_PACKAGE_NAME`: Android application package name (e.g. `com.sourav.playrtdndemo`).
 - `PLAY_ALLOWED_PRODUCT_IDS`: Comma-separated SKU allowlist (e.g. `papertrade.pro.monthly,papertrade.pro.yearly`).
 - `PLAY_GRANT_GRACE_PERIOD_ENTITLEMENT`: `true` or `false` (defaults to `true`).
 - `PLAY_RTDN_TOPIC`: Pub/Sub topic name subscribed by `handlePlayRtdn` (defaults to `play-rtdn-notifications`).

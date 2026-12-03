@@ -41,7 +41,7 @@ class DemoConfig {
   );
 
   /// Reference Android package name (matches backend configuration).
-  static const String referencePackageName = 'com.sourav.papertrade';
+  static const String referencePackageName = 'com.sourav.playrtdndemo';
 
   /// Active Google Play subscription product IDs queried by the Flutter app.
   ///
