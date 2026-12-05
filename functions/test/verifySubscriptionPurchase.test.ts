@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CallableRequest, HttpsError } from "firebase-functions/v2/https";
 import { androidpublisher_v3 } from "googleapis";
+import { restorePlaySubscription } from "../src/handlers/restoreSubscriptionHandler.js";
+import { verifyPlayPurchase } from "../src/handlers/verifyPurchaseHandler.js";
 import { PlayConfig } from "../src/config/playConfig.js";
 import {
   AndroidPublisherGateway,
@@ -69,6 +71,22 @@ function makeGateway(
 }
 
 describe("verifySubscriptionPurchase", () => {
+  it("configures 90s timeoutSeconds on verifyPlayPurchase and restorePlaySubscription callables", () => {
+    const verifyEndpoint = (
+      verifyPlayPurchase as unknown as {
+        __endpoint?: { timeoutSeconds?: number };
+      }
+    ).__endpoint;
+    const restoreEndpoint = (
+      restorePlaySubscription as unknown as {
+        __endpoint?: { timeoutSeconds?: number };
+      }
+    ).__endpoint;
+
+    assert.equal(verifyEndpoint?.timeoutSeconds, 90);
+    assert.equal(restoreEndpoint?.timeoutSeconds, 90);
+  });
+
   it("verifies an active unacknowledged subscription, acknowledges it, and persists Firestore state", async () => {
     const fakeDb = new InMemoryTransactionalFirestore();
     const store = new FirestoreSubscriptionStore(fakeDb.asFirestore());
@@ -948,5 +966,109 @@ describe("verifySubscriptionPurchase", () => {
     assert.equal(updatedMapping?.createdAt, initialMapping?.createdAt);
     assert.equal(updatedMapping?.latestOrderId, "GPA.CYCLE-2");
     assert.equal(updatedMapping?.supersededByTokenHash, null);
+  });
+
+  it("retries transient acknowledge errors via GoogleAndroidPublisherGateway and maps 400/403 API errors", async () => {
+    const fakeDb = new InMemoryTransactionalFirestore();
+    const store = new FirestoreSubscriptionStore(fakeDb.asFirestore());
+    let ackCalls = 0;
+
+    const retryAckClient = {
+      purchases: {
+        subscriptionsv2: {
+          get: async () => ({
+            data: {
+              subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+              acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+              latestOrderId: "GPA.ACK-RETRY-1",
+              lineItems: [
+                {
+                  productId: "papertrade.pro.monthly",
+                  expiryTime: FUTURE_ISO,
+                  autoRenewingPlan: { autoRenewEnabled: true },
+                },
+              ],
+            },
+          }),
+        },
+        subscriptions: {
+          acknowledge: async () => {
+            ackCalls++;
+            if (ackCalls === 1) {
+              const err = new Error("Upstream 503") as Error & { status: number };
+              err.status = 503;
+              throw err;
+            }
+            return {};
+          },
+        },
+      },
+    } as unknown as androidpublisher_v3.Androidpublisher;
+
+    const verified = await verifySubscriptionPurchase(
+      "verify",
+      makeCallableRequest("user-1", {
+        productId: "papertrade.pro.monthly",
+        purchaseToken: SAMPLE_TOKEN,
+      }),
+      {
+        config: TEST_CONFIG,
+        gateway: new GoogleAndroidPublisherGateway(retryAckClient, {
+          maxRetries: 1,
+          baseDelayMs: 1,
+          maxDelayMs: 2,
+          sleep: async () => {},
+        }),
+        store,
+        nowMs: () => NOW_MS,
+      },
+    );
+    assert.equal(verified.acknowledgement.state, "ACKNOWLEDGED");
+    assert.equal(ackCalls, 2);
+
+    const makeErrorGateway = (status: number) =>
+      new GoogleAndroidPublisherGateway(
+        {
+          purchases: {
+            subscriptionsv2: {
+              get: async () => {
+                const err = new Error(`HTTP ${status}`) as Error & { status: number };
+                err.status = status;
+                throw err;
+              },
+            },
+            subscriptions: {
+              acknowledge: async () => ({}),
+            },
+          },
+        } as unknown as androidpublisher_v3.Androidpublisher,
+        { maxRetries: 1, baseDelayMs: 1, sleep: async () => {} },
+      );
+
+    await assert.rejects(
+      () =>
+        verifySubscriptionPurchase(
+          "verify",
+          makeCallableRequest("user-1", {
+            productId: "papertrade.pro.monthly",
+            purchaseToken: SAMPLE_TOKEN,
+          }),
+          { config: TEST_CONFIG, gateway: makeErrorGateway(403), store },
+        ),
+      (err: unknown) => err instanceof HttpsError && err.code === "internal",
+    );
+
+    await assert.rejects(
+      () =>
+        verifySubscriptionPurchase(
+          "verify",
+          makeCallableRequest("user-1", {
+            productId: "papertrade.pro.monthly",
+            purchaseToken: SAMPLE_TOKEN,
+          }),
+          { config: TEST_CONFIG, gateway: makeErrorGateway(400), store },
+        ),
+      (err: unknown) => err instanceof HttpsError && err.code === "invalid-argument",
+    );
   });
 });

@@ -5,6 +5,11 @@ import { verifySubscriptionPurchase } from "../services/subscriptionRequestServi
  * Authenticated callable function that restores and re-verifies an existing
  * Google Play subscription purchase via `purchases.subscriptionsv2.get`.
  */
-export const restorePlaySubscription = onCall(async (request) => {
-  return verifySubscriptionPurchase("restore", request);
-});
+export const restorePlaySubscription = onCall(
+  {
+    timeoutSeconds: 90,
+  },
+  async (request) => {
+    return verifySubscriptionPurchase("restore", request);
+  },
+);

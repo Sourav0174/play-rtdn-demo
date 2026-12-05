@@ -6,6 +6,11 @@ import { verifySubscriptionPurchase } from "../services/subscriptionRequestServi
  * purchase using `purchases.subscriptionsv2.get`, claims token ownership, and
  * persists the resulting entitlement in Firestore.
  */
-export const verifyPlayPurchase = onCall(async (request) => {
-  return verifySubscriptionPurchase("verify", request);
-});
+export const verifyPlayPurchase = onCall(
+  {
+    timeoutSeconds: 90,
+  },
+  async (request) => {
+    return verifySubscriptionPurchase("verify", request);
+  },
+);

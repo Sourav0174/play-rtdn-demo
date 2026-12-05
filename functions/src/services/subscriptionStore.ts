@@ -11,6 +11,7 @@ import {
   PurchaseTokenMappingDoc,
   SubscriptionEntitlementDoc,
 } from "../types/subscription.js";
+import { RTDN_EVENTS_COLLECTION } from "./rtdnEventStore.js";
 
 export const SUBSCRIPTIONS_COLLECTION = "subscriptions";
 export const PURCHASE_TOKEN_MAPPINGS_COLLECTION = "purchaseTokenMappings";
@@ -19,16 +20,24 @@ export function hashPurchaseToken(purchaseToken: string): string {
   return createHash("sha256").update(purchaseToken).digest("hex");
 }
 
+export interface RtdnClaimFence {
+  readonly eventId: string;
+  readonly claimId: string;
+  readonly collectionName?: string;
+}
+
 export interface SaveVerifiedSubscriptionInput {
   readonly userId: string;
   readonly packageName: string;
   readonly purchaseToken: string;
   readonly mapped: MappedSubscriptionState;
   readonly verifiedAt: string;
+  readonly claimFence?: RtdnClaimFence;
 }
 
 export interface SaveVerifiedSubscriptionResult {
   readonly applied: boolean;
+  readonly staleClaim?: boolean;
   readonly tokenHash: string;
   readonly entitlement: SubscriptionEntitlementDoc;
 }
@@ -54,6 +63,24 @@ function isIncomingStaleForSameToken(
   current: Partial<SubscriptionEntitlementDoc>,
   incoming: SubscriptionEntitlementDoc,
 ): boolean {
+  // EXPIRED and PENDING_PURCHASE_CANCELED are terminal for a purchase token in
+  // Google Play; an older pre-revocation response must not re-enable it.
+  if (
+    current.status === "EXPIRED" ||
+    current.status === "PENDING_PURCHASE_CANCELED"
+  ) {
+    return incoming.status !== current.status;
+  }
+
+  // Revocation or early termination shortens Play's expiryTime to the
+  // revocation timestamp, so never reject incoming terminal revocations.
+  if (
+    incoming.status === "EXPIRED" ||
+    incoming.status === "PENDING_PURCHASE_CANCELED"
+  ) {
+    return false;
+  }
+
   if (
     current.expiryTimeMillis !== undefined &&
     current.expiryTimeMillis !== null
@@ -136,6 +163,11 @@ export class FirestoreSubscriptionStore implements SubscriptionEntitlementStore 
     const subscriptionRef = this.firestore
       .collection(SUBSCRIPTIONS_COLLECTION)
       .doc(input.userId) as DocumentReference<DocumentData>;
+    const claimFenceRef = input.claimFence
+      ? (this.firestore
+          .collection(input.claimFence.collectionName ?? RTDN_EVENTS_COLLECTION)
+          .doc(input.claimFence.eventId) as DocumentReference<DocumentData>)
+      : null;
 
     const initialAckOutcome =
       input.mapped.acknowledgementState === "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
@@ -168,11 +200,35 @@ export class FirestoreSubscriptionStore implements SubscriptionEntitlementStore 
 
     return this.firestore.runTransaction(async (transaction) => {
       // Read all relevant documents before any transaction writes.
+      const claimFenceSnap = claimFenceRef
+        ? await transaction.get(claimFenceRef)
+        : null;
       const mappingSnap = await transaction.get(mappingRef);
       const linkedMappingSnap = linkedMappingRef
         ? await transaction.get(linkedMappingRef)
         : null;
       const currentSubSnap = await transaction.get(subscriptionRef);
+
+      const currentSub = currentSubSnap.exists
+        ? (currentSubSnap.data() as SubscriptionEntitlementDoc | undefined)
+        : undefined;
+
+      if (input.claimFence && claimFenceSnap?.exists) {
+        const eventData = claimFenceSnap.data() as
+          | { status?: unknown; activeClaimId?: unknown }
+          | undefined;
+        if (
+          eventData?.status !== "PROCESSING" ||
+          eventData.activeClaimId !== input.claimFence.claimId
+        ) {
+          return {
+            applied: false,
+            staleClaim: true,
+            tokenHash,
+            entitlement: currentSub ?? candidateEntitlement,
+          };
+        }
+      }
 
       const existingMapping = mappingSnap.exists
         ? (mappingSnap.data() as Partial<PurchaseTokenMappingDoc> | undefined)
@@ -198,10 +254,6 @@ export class FirestoreSubscriptionStore implements SubscriptionEntitlementStore 
           "The linked purchase token belongs to another account.",
         );
       }
-
-      const currentSub = currentSubSnap.exists
-        ? (currentSubSnap.data() as SubscriptionEntitlementDoc | undefined)
-        : undefined;
 
       const isSupersededByMapping = Boolean(
         existingMapping?.supersededByTokenHash &&

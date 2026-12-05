@@ -55,6 +55,8 @@ class FirebaseSubscriptionBackendDataSource
        _firestoreOverride = firestore,
        _functionsOverride = functions;
 
+  static const Duration _verificationCallableTimeout = Duration(seconds: 90);
+
   final bool firebaseInitialized;
   final FirebaseAuth? _authOverride;
   final FirebaseFirestore? _firestoreOverride;
@@ -171,7 +173,10 @@ class FirebaseSubscriptionBackendDataSource
     }
 
     try {
-      final callable = _functions.httpsCallable(callableName);
+      final callable = _functions.httpsCallable(
+        callableName,
+        options: HttpsCallableOptions(timeout: _verificationCallableTimeout),
+      );
       final response = await callable.call<Map<String, dynamic>>(payload);
       final data = Map<String, dynamic>.from(response.data as Map);
       return ServerVerificationResult.fromMap(data);

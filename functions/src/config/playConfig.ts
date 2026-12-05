@@ -6,12 +6,14 @@ export interface PlayConfig {
   readonly grantGracePeriodEntitlement: boolean;
   readonly minPurchaseTokenLength: number;
   readonly maxPurchaseTokenLength: number;
+  readonly maxRtdnAttempts?: number;
 }
 
 const DEFAULT_PACKAGE_NAME = "com.sourav.playrtdndemo";
 const DEFAULT_PRODUCT_IDS = "papertrade.pro.monthly,papertrade.pro.yearly";
 const DEFAULT_RTDN_TOPIC = "play-rtdn-notifications";
 const DEFAULT_REGION = "us-central1";
+export const DEFAULT_MAX_RTDN_ATTEMPTS = 10;
 
 function parseAllowedProductIds(raw: string): ReadonlySet<string> {
   const ids = raw
@@ -35,6 +37,17 @@ function parseBooleanEnv(raw: string | undefined, defaultValue: boolean): boolea
   return defaultValue;
 }
 
+function parsePositiveIntEnv(
+  raw: string | undefined,
+  defaultValue: number,
+): number {
+  if (raw === undefined) {
+    return defaultValue;
+  }
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : defaultValue;
+}
+
 export const playConfig: PlayConfig = {
   packageName: process.env.PLAY_PACKAGE_NAME?.trim() || DEFAULT_PACKAGE_NAME,
   allowedProductIds: parseAllowedProductIds(
@@ -48,6 +61,10 @@ export const playConfig: PlayConfig = {
   ),
   minPurchaseTokenLength: 10,
   maxPurchaseTokenLength: 2048,
+  maxRtdnAttempts: parsePositiveIntEnv(
+    process.env.PLAY_MAX_RTDN_ATTEMPTS,
+    DEFAULT_MAX_RTDN_ATTEMPTS,
+  ),
 };
 
 export function isAllowedProductId(productId: string): boolean {

@@ -1,5 +1,9 @@
 import { logger as firebaseLogger } from "firebase-functions/v2";
-import { PlayConfig, playConfig } from "../config/playConfig.js";
+import {
+  DEFAULT_MAX_RTDN_ATTEMPTS,
+  PlayConfig,
+  playConfig,
+} from "../config/playConfig.js";
 import { PlayVerificationError } from "../types/errors.js";
 import {
   PlayRtdnMessage,
@@ -56,6 +60,7 @@ export interface RtdnServiceDeps {
   readonly eventStore?: RtdnEventStore;
   readonly nowMs?: () => number;
   readonly leaseDurationMs?: number;
+  readonly maxAttempts?: number;
 }
 
 export interface ProcessRtdnResult {
@@ -147,9 +152,17 @@ function decodeBase64JsonPayload(base64Data: string | undefined): DecodedRtdnPay
 
 function isTransientVerificationError(error: unknown): boolean {
   if (error instanceof PlayVerificationError) {
-    return error.code === "PLAY_API_UNAVAILABLE";
+    return (
+      error.code === "PLAY_API_UNAVAILABLE" ||
+      error.code === "PLAY_API_AUTH_ERROR"
+    );
   }
   return true;
+}
+
+function sanitizeErrorMessage(message: string, rawToken?: string): string {
+  const redacted = rawToken ? message.split(rawToken).join("[REDACTED]") : message;
+  return redacted.length > 500 ? `${redacted.slice(0, 497)}...` : redacted;
 }
 
 export async function processRtdnMessage(
@@ -520,7 +533,30 @@ export async function processRtdnMessage(
       purchaseToken: rawToken,
       mapped,
       verifiedAt: verifyIso,
+      claimFence: {
+        eventId: messageId,
+        claimId: claim.claimId,
+      },
     });
+
+    if (saveResult.staleClaim) {
+      firebaseLogger.warn(
+        "Skipped RTDN persistence and finalization because lease claim was superseded",
+        {
+          messageId,
+          tokenHash,
+          notificationName,
+        },
+      );
+      return {
+        messageId,
+        outcome: "STALE_CLAIM_IGNORED",
+        applied: false,
+        userId: mapping.userId,
+        status: saveResult.entitlement.status,
+        entitled: saveResult.entitlement.entitled,
+      };
+    }
 
     const completedAt = new Date(getNowMs()).toISOString();
     const finalized = await eventStore.finalizeEvent(messageId, claim.claimId, {
@@ -575,8 +611,13 @@ export async function processRtdnMessage(
     const failedAt = new Date(getNowMs()).toISOString();
     const errorCode =
       error instanceof PlayVerificationError ? error.code : "TRANSIENT_FAILURE";
-    const errorMessage =
+    const rawErrorMessage =
       error instanceof Error ? error.message : "Unexpected RTDN processing error.";
+    const errorMessage = sanitizeErrorMessage(rawErrorMessage, rawToken);
+    const maxAttempts = Math.max(
+      1,
+      deps.maxAttempts ?? config.maxRtdnAttempts ?? DEFAULT_MAX_RTDN_ATTEMPTS,
+    );
 
     if (!isTransientVerificationError(error)) {
       firebaseLogger.warn("Permanent verification rejection during RTDN", {
@@ -602,10 +643,38 @@ export async function processRtdnMessage(
       };
     }
 
+    if (claim.attemptCount >= maxAttempts) {
+      firebaseLogger.error("RTDN retry limit exceeded; marking FAILED_PERMANENT", {
+        messageId,
+        tokenHash,
+        notificationName,
+        attemptCount: claim.attemptCount,
+        maxAttempts,
+        errorCode,
+      });
+      const finalized = await eventStore.finalizeEvent(messageId, claim.claimId, {
+        status: "FAILED_PERMANENT",
+        errorCode: "MAX_RETRIES_EXCEEDED",
+        errorMessage: `Exceeded ${maxAttempts} attempts (last error ${errorCode}): ${errorMessage}`,
+        completedAt: failedAt,
+        updatedAt: failedAt,
+      });
+      return {
+        messageId,
+        outcome: finalized ? "FAILED_PERMANENT" : "STALE_CLAIM_IGNORED",
+        applied: false,
+        userId: null,
+        status: null,
+        entitled: null,
+      };
+    }
+
     firebaseLogger.error("Transient failure processing RTDN; allowing retry", {
       messageId,
       tokenHash,
       notificationName,
+      attemptCount: claim.attemptCount,
+      maxAttempts,
       errorCode,
       errorMessage,
     });
