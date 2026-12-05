@@ -178,7 +178,9 @@ class FirebaseAuthService implements AuthService {
       'user-disabled' => 'This account has been disabled.',
       'user-not-found' ||
       'wrong-password' ||
-      'invalid-credential' => 'Invalid email or password.',
+      'invalid-credential' ||
+      'invalid-login-credentials' ||
+      'email-not-found' => 'Invalid email or password.',
       'email-already-in-use' =>
         'An account already exists with this email address.',
       'weak-password' => 'Password is too weak. Use at least 6 characters.',

@@ -50,6 +50,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final submitLabel = authState.isCreateAccount
         ? 'Create Account'
         : 'Sign In';
+    final loadingLabel = authState.isCreateAccount
+        ? 'Creating account...'
+        : 'Signing in...';
     final toggleLabel = authState.isCreateAccount
         ? 'Already have an account? Sign in'
         : 'Need an account? Create one';
@@ -178,12 +181,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             ? null
                             : _handleSubmit,
                         child: authState.isLoading
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(loadingLabel),
+                                ],
                               )
                             : Text(submitLabel),
                       ),

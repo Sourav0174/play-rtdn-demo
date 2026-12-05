@@ -93,6 +93,10 @@ class AuthController extends Notifier<AuthActionState> {
   }
 
   Future<bool> submit({required String email, required String password}) async {
+    if (state.isLoading) {
+      return false;
+    }
+
     final emailError = validateEmail(email);
     if (emailError != null) {
       state = state.copyWith(errorMessage: emailError);

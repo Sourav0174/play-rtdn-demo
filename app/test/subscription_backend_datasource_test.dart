@@ -1,3 +1,8 @@
+// ignore_for_file: subtype_of_sealed_class
+
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +84,85 @@ class _FakeFirebaseFunctions implements FirebaseFunctions {
         return nextResponse;
       },
     );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDocumentSnapshot
+    implements DocumentSnapshot<Map<String, dynamic>> {
+  _FakeDocumentSnapshot({required this.exists, Map<String, dynamic>? data})
+    : _snapshotData = data;
+
+  @override
+  final bool exists;
+
+  final Map<String, dynamic>? _snapshotData;
+
+  @override
+  Map<String, dynamic>? data() => _snapshotData;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDocumentReference
+    implements DocumentReference<Map<String, dynamic>> {
+  _FakeDocumentReference(this._firestore);
+
+  final _FakeFirebaseFirestore _firestore;
+
+  @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([
+    GetOptions? options,
+  ]) async {
+    _firestore.recordedGetOptions.add(options);
+    if (_firestore.onGet != null) {
+      return _firestore.onGet!(options);
+    }
+    if (_firestore.nextError != null) {
+      throw _firestore.nextError!;
+    }
+    return _firestore.nextSnapshot;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCollectionReference
+    implements CollectionReference<Map<String, dynamic>> {
+  _FakeCollectionReference(this._firestore);
+
+  final _FakeFirebaseFirestore _firestore;
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc([String? path]) {
+    _firestore.recordedDocIds.add(path);
+    return _FakeDocumentReference(_firestore);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeFirebaseFirestore implements FirebaseFirestore {
+  final List<String> recordedCollections = <String>[];
+  final List<String?> recordedDocIds = <String?>[];
+  final List<GetOptions?> recordedGetOptions = <GetOptions?>[];
+
+  DocumentSnapshot<Map<String, dynamic>> nextSnapshot = _FakeDocumentSnapshot(
+    exists: false,
+  );
+  Object? nextError;
+  Future<DocumentSnapshot<Map<String, dynamic>>> Function(GetOptions? options)?
+  onGet;
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
+    recordedCollections.add(collectionPath);
+    return _FakeCollectionReference(this);
   }
 
   @override
@@ -185,6 +269,128 @@ void main() {
         isA<SubscriptionBackendException>()
             .having((e) => e.code, 'code', 'unavailable')
             .having((e) => e.message, 'message', 'Service temporarily unavailable'),
+      ),
+    );
+  });
+
+  test('fetchEntitlement uses Source.server and maps Firestore entitlement data', () async {
+    final auth = _FakeFirebaseAuth(currentUser: _FakeUser('uid-4'));
+    final firestore = _FakeFirebaseFirestore()
+      ..nextSnapshot = _FakeDocumentSnapshot(
+        exists: true,
+        data: <String, dynamic>{
+          'productId': DemoConfig.monthlyProductId,
+          'basePlanId': 'monthly-base',
+          'status': 'ACTIVE',
+          'entitled': true,
+          'autoRenewing': true,
+          'expiryTimeMillis': 1798761600000,
+        },
+      );
+    final dataSource = FirebaseSubscriptionBackendDataSource(
+      firebaseInitialized: true,
+      auth: auth,
+      firestore: firestore,
+    );
+
+    final result = await dataSource.fetchEntitlement();
+
+    expect(firestore.recordedCollections, <String>['subscriptions']);
+    expect(firestore.recordedDocIds, <String?>['uid-4']);
+    expect(firestore.recordedGetOptions, hasLength(1));
+    expect(firestore.recordedGetOptions.single?.source, Source.server);
+    expect(result, isNotNull);
+    expect(result!.exists, isTrue);
+    expect(result.userId, 'uid-4');
+    expect(result.productId, DemoConfig.monthlyProductId);
+    expect(result.basePlanId, 'monthly-base');
+    expect(result.status, SubscriptionStatus.active);
+    expect(result.entitled, isTrue);
+    expect(result.autoRenewing, isTrue);
+    expect(result.expiryTimeMillis, 1798761600000);
+  });
+
+  test('fetchEntitlement maps Firestore unavailable and deadline-exceeded errors to a friendly network message', () async {
+    final auth = _FakeFirebaseAuth(currentUser: _FakeUser('uid-5'));
+    final firestore = _FakeFirebaseFirestore();
+    final dataSource = FirebaseSubscriptionBackendDataSource(
+      firebaseInitialized: true,
+      auth: auth,
+      firestore: firestore,
+    );
+
+    for (final code in <String>['unavailable', 'deadline-exceeded']) {
+      firestore.nextError = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: code,
+        message: 'raw internal error for $code',
+      );
+
+      await expectLater(
+        dataSource.fetchEntitlement,
+        throwsA(
+          isA<SubscriptionBackendException>()
+              .having((e) => e.code, 'code', code)
+              .having(
+                (e) => e.message,
+                'message',
+                'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.',
+              ),
+        ),
+      );
+    }
+  });
+
+  test('fetchEntitlement times out and throws deadline-exceeded network error', () async {
+    final auth = _FakeFirebaseAuth(currentUser: _FakeUser('uid-6'));
+    final completer = Completer<DocumentSnapshot<Map<String, dynamic>>>();
+    final firestore = _FakeFirebaseFirestore()
+      ..onGet = (_) => completer.future;
+    final dataSource = FirebaseSubscriptionBackendDataSource(
+      firebaseInitialized: true,
+      auth: auth,
+      firestore: firestore,
+      entitlementFetchTimeout: const Duration(milliseconds: 20),
+    );
+
+    await expectLater(
+      dataSource.fetchEntitlement,
+      throwsA(
+        isA<SubscriptionBackendException>()
+            .having((e) => e.code, 'code', 'deadline-exceeded')
+            .having(
+              (e) => e.message,
+              'message',
+              'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.',
+            ),
+      ),
+    );
+  });
+
+  test('fetchEntitlement preserves other FirebaseException codes and messages', () async {
+    final auth = _FakeFirebaseAuth(currentUser: _FakeUser('uid-7'));
+    final firestore = _FakeFirebaseFirestore()
+      ..nextError = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+        message: 'Missing or insufficient permissions.',
+      );
+    final dataSource = FirebaseSubscriptionBackendDataSource(
+      firebaseInitialized: true,
+      auth: auth,
+      firestore: firestore,
+    );
+
+    await expectLater(
+      dataSource.fetchEntitlement,
+      throwsA(
+        isA<SubscriptionBackendException>()
+            .having((e) => e.code, 'code', 'permission-denied')
+            .having(
+              (e) => e.message,
+              'message',
+              'Missing or insufficient permissions.',
+            ),
       ),
     );
   });

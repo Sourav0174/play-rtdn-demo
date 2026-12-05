@@ -141,6 +141,10 @@ class SubscriptionNotifier extends Notifier<SubscriptionState> {
   }
 
   Future<void> refreshEntitlement() async {
+    if (state.isLoading) {
+      return;
+    }
+
     final repository = ref.read(subscriptionRepositoryProvider);
     if (!repository.isFirebaseAvailable) {
       state = state.copyWith(
@@ -174,6 +178,7 @@ class SubscriptionNotifier extends Notifier<SubscriptionState> {
       state = state.copyWith(
         isLoading: false,
         errorMessage: 'Failed to load entitlement: $error',
+        statusMessage: 'Failed to load server entitlement.',
       );
     }
   }
@@ -538,6 +543,7 @@ class SubscriptionNotifier extends Notifier<SubscriptionState> {
         autoRenewing: false,
         clearExpiresAt: true,
         lastSyncedAt: DateTime.now(),
+        clearErrorMessage: true,
         statusMessage: 'No entitlement document found in Firestore yet.',
       );
       return;
@@ -563,6 +569,7 @@ class SubscriptionNotifier extends Notifier<SubscriptionState> {
       entitlementSource: EntitlementSource.firestore,
       lastSyncedAt: DateTime.now(),
       verificationPhase: nextPhase,
+      clearErrorMessage: true,
       statusMessage: 'Loaded server-managed entitlement from Firestore.',
     );
   }

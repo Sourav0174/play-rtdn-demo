@@ -98,6 +98,8 @@ class FakeSubscriptionBackendDataSource
 
   FirestoreEntitlementSnapshot? firestoreSnapshot;
   Object? fetchEntitlementError;
+  int fetchEntitlementCallCount = 0;
+  Future<FirestoreEntitlementSnapshot?> Function()? onFetchEntitlement;
 
   Future<ServerVerificationResult> Function({
     required String productId,
@@ -121,6 +123,10 @@ class FakeSubscriptionBackendDataSource
 
   @override
   Future<FirestoreEntitlementSnapshot?> fetchEntitlement() async {
+    fetchEntitlementCallCount += 1;
+    if (onFetchEntitlement != null) {
+      return onFetchEntitlement!();
+    }
     if (fetchEntitlementError != null) {
       throw fetchEntitlementError!;
     }
@@ -875,6 +881,122 @@ void main() {
       expect(state.restoreMessage, isNull);
       expect(state.restoredCount, 0);
       expect(state.errorMessage, isNull);
+    },
+  );
+
+  test(
+    'refreshEntitlement preserves existing entitlement on failure, clears error on retry or snapshot, and ignores duplicate requests while loading',
+    () async {
+      final billing = FakePlayBillingService();
+      final backend = FakeSubscriptionBackendDataSource(
+        sharedCallLog: billing.callLog,
+      );
+      final expiry = DateTime.utc(2027, 3, 15).millisecondsSinceEpoch;
+      final initialSnapshot = FirestoreEntitlementSnapshot(
+        exists: true,
+        userId: 'uid-test-1',
+        productId: DemoConfig.monthlyProductId,
+        basePlanId: 'monthly-base',
+        status: SubscriptionStatus.active,
+        entitled: true,
+        autoRenewing: true,
+        expiryTimeMillis: expiry,
+      );
+      backend.firestoreSnapshot = initialSnapshot;
+
+      final container = createTestContainer(billing: billing, backend: backend);
+      addTearDown(() {
+        container.dispose();
+        backend.dispose();
+      });
+
+      final notifier = container.read(subscriptionProvider.notifier);
+
+      // Initial server load succeeds and grants entitlement.
+      await notifier.refreshEntitlement();
+      var state = container.read(subscriptionProvider);
+      expect(state.isEntitled, isTrue);
+      expect(state.tier, SubscriptionTier.pro);
+      expect(state.status, SubscriptionStatus.active);
+      expect(state.activeProductId, DemoConfig.monthlyProductId);
+      expect(state.basePlanId, 'monthly-base');
+      expect(state.expiresAt?.millisecondsSinceEpoch, expiry);
+      expect(state.entitlementSource, EntitlementSource.firestore);
+      expect(state.errorMessage, isNull);
+      expect(backend.fetchEntitlementCallCount, 1);
+
+      // Subsequent offline failure preserves known entitlement and shows error.
+      final refreshCompleter = Completer<FirestoreEntitlementSnapshot?>();
+      backend.onFetchEntitlement = () => refreshCompleter.future;
+
+      final firstInFlight = notifier.refreshEntitlement();
+      expect(container.read(subscriptionProvider).isLoading, isTrue);
+      expect(backend.fetchEntitlementCallCount, 2);
+
+      // Duplicate refresh while loading is ignored.
+      final duplicateCall = notifier.refreshEntitlement();
+      expect(backend.fetchEntitlementCallCount, 2);
+
+      refreshCompleter.completeError(
+        const SubscriptionBackendException(
+          code: 'unavailable',
+          message:
+              'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.',
+        ),
+      );
+      await Future.wait(<Future<void>>[firstInFlight, duplicateCall]);
+
+      state = container.read(subscriptionProvider);
+      expect(state.isLoading, isFalse);
+      expect(
+        state.errorMessage,
+        'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.',
+      );
+      expect(state.isEntitled, isTrue);
+      expect(state.tier, SubscriptionTier.pro);
+      expect(state.status, SubscriptionStatus.active);
+      expect(state.activeProductId, DemoConfig.monthlyProductId);
+      expect(state.basePlanId, 'monthly-base');
+      expect(state.expiresAt?.millisecondsSinceEpoch, expiry);
+      expect(state.entitlementSource, EntitlementSource.firestore);
+
+      // A fresh Firestore snapshot clears the error message automatically.
+      backend.emitEntitlement(initialSnapshot);
+      await Future<void>.delayed(Duration.zero);
+      state = container.read(subscriptionProvider);
+      expect(state.errorMessage, isNull);
+      expect(state.isEntitled, isTrue);
+
+      // Fail again, then retry after connectivity returns and verify recovery.
+      backend.onFetchEntitlement = () async {
+        throw const SubscriptionBackendException(
+          code: 'deadline-exceeded',
+          message:
+              'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.',
+        );
+      };
+      await notifier.refreshEntitlement();
+      expect(container.read(subscriptionProvider).errorMessage, isNotNull);
+
+      backend.onFetchEntitlement = null;
+      backend.firestoreSnapshot = FirestoreEntitlementSnapshot(
+        exists: true,
+        userId: 'uid-test-1',
+        productId: DemoConfig.monthlyProductId,
+        basePlanId: 'monthly-base',
+        status: SubscriptionStatus.canceled,
+        entitled: true,
+        autoRenewing: false,
+        expiryTimeMillis: expiry,
+      );
+      await notifier.refreshEntitlement();
+
+      state = container.read(subscriptionProvider);
+      expect(state.isLoading, isFalse);
+      expect(state.errorMessage, isNull);
+      expect(state.status, SubscriptionStatus.canceled);
+      expect(state.autoRenewing, isFalse);
+      expect(state.isEntitled, isTrue);
     },
   );
 }

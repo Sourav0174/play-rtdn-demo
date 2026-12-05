@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -51,16 +53,21 @@ class FirebaseSubscriptionBackendDataSource
     FirebaseAuth? auth,
     FirebaseFirestore? firestore,
     FirebaseFunctions? functions,
+    this.entitlementFetchTimeout = _defaultEntitlementFetchTimeout,
   }) : _authOverride = auth,
        _firestoreOverride = firestore,
        _functionsOverride = functions;
 
   static const Duration _verificationCallableTimeout = Duration(seconds: 90);
+  static const Duration _defaultEntitlementFetchTimeout = Duration(seconds: 10);
+  static const String _networkRefreshErrorMessage =
+      'Unable to reach the server. Check your internet connection and tap Refresh Status to retry.';
 
   final bool firebaseInitialized;
   final FirebaseAuth? _authOverride;
   final FirebaseFirestore? _firestoreOverride;
   final FirebaseFunctions? _functionsOverride;
+  final Duration entitlementFetchTimeout;
 
   FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
   FirebaseFirestore get _firestore =>
@@ -91,9 +98,21 @@ class FirebaseSubscriptionBackendDataSource
       final snapshot = await _firestore
           .collection('subscriptions')
           .doc(uid)
-          .get();
+          .get(const GetOptions(source: Source.server))
+          .timeout(entitlementFetchTimeout);
       return _snapshotToEntitlement(uid, snapshot);
+    } on TimeoutException {
+      throw const SubscriptionBackendException(
+        code: 'deadline-exceeded',
+        message: _networkRefreshErrorMessage,
+      );
     } on FirebaseException catch (error) {
+      if (error.code == 'unavailable' || error.code == 'deadline-exceeded') {
+        throw SubscriptionBackendException(
+          code: error.code,
+          message: _networkRefreshErrorMessage,
+        );
+      }
       throw SubscriptionBackendException(
         code: error.code,
         message: error.message ?? 'Unable to read Firestore subscription.',

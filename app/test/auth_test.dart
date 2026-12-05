@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +32,73 @@ Widget buildAuthGateApp({
     ],
     child: const PlayRtdnDemoApp(),
   );
+}
+
+class _FakeFirebaseAuth implements FirebaseAuth {
+  Object? nextSignInError;
+  Object? nextCreateUserError;
+
+  @override
+  Future<UserCredential> signInWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    if (nextSignInError != null) {
+      throw nextSignInError!;
+    }
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<UserCredential> createUserWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    if (nextCreateUserError != null) {
+      throw nextCreateUserError!;
+    }
+    throw UnimplementedError();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ConfigurableAuthService extends FakeAuthService {
+  Future<AuthUser> Function({required String email, required String password})?
+  onSignIn;
+  Future<AuthUser> Function({required String email, required String password})?
+  onCreateUser;
+
+  int signInAttempts = 0;
+  int createUserAttempts = 0;
+
+  @override
+  Future<AuthUser> signInWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) {
+    signInAttempts += 1;
+    if (onSignIn != null) {
+      return onSignIn!(email: email, password: password);
+    }
+    return super.signInWithEmailAndPassword(email: email, password: password);
+  }
+
+  @override
+  Future<AuthUser> createUserWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) {
+    createUserAttempts += 1;
+    if (onCreateUser != null) {
+      return onCreateUser!(email: email, password: password);
+    }
+    return super.createUserWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+  }
 }
 
 void main() {
@@ -173,6 +243,197 @@ void main() {
       expect(find.text('Subscription Entitlement'), findsOneWidget);
       expect(find.text('newuser@example.com'), findsOneWidget);
       expect(auth.registeredEmails, <String>['newuser@example.com']);
+    },
+  );
+
+  test(
+    'FirebaseAuthService maps invalid-login-credentials and email-not-found to generic invalid-credentials message',
+    () async {
+      final firebaseAuth = _FakeFirebaseAuth();
+      final service = FirebaseAuthService(
+        firebaseInitialized: true,
+        auth: firebaseAuth,
+      );
+
+      for (final code in <String>[
+        'invalid-login-credentials',
+        'email-not-found',
+        'user-not-found',
+        'wrong-password',
+        'invalid-credential',
+      ]) {
+        firebaseAuth.nextSignInError = FirebaseAuthException(code: code);
+        await expectLater(
+          () => service.signInWithEmailAndPassword(
+            email: 'alice@example.com',
+            password: 'secret',
+          ),
+          throwsA(
+            isA<AuthFailure>()
+                .having((e) => e.code, 'code', code)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Invalid email or password.',
+                ),
+          ),
+        );
+      }
+
+      firebaseAuth.nextCreateUserError = FirebaseAuthException(
+        code: 'email-already-in-use',
+      );
+      await expectLater(
+        () => service.createUserWithEmailAndPassword(
+          email: 'alice@example.com',
+          password: 'secret',
+        ),
+        throwsA(
+          isA<AuthFailure>()
+              .having((e) => e.code, 'code', 'email-already-in-use')
+              .having(
+                (e) => e.message,
+                'message',
+                'An account already exists with this email address.',
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'AuthController ignores duplicate submit calls while an authentication request is in flight',
+    () async {
+      final auth = _ConfigurableAuthService();
+      final completer = Completer<AuthUser>();
+      auth.onSignIn = ({required String email, required String password}) {
+        return completer.future;
+      };
+
+      final container = ProviderContainer(
+        overrides: [
+          firebaseBootstrapProvider.overrideWithValue(
+            const FirebaseBootstrapState(
+              isInitialized: true,
+              usingEmulator: true,
+              statusMessage: 'Test emulator mode.',
+            ),
+          ),
+          authServiceProvider.overrideWithValue(auth),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        auth.dispose();
+      });
+
+      final controller = container.read(authControllerProvider.notifier);
+
+      final firstSubmit = controller.submit(
+        email: 'alice@example.com',
+        password: 'password123',
+      );
+      expect(container.read(authControllerProvider).isLoading, isTrue);
+      expect(auth.signInAttempts, 1);
+
+      final duplicateSubmit = await controller.submit(
+        email: 'alice@example.com',
+        password: 'password123',
+      );
+      expect(duplicateSubmit, isFalse);
+      expect(auth.signInAttempts, 1);
+
+      completer.completeError(
+        const AuthFailure(
+          code: 'invalid-credential',
+          message: 'Invalid email or password.',
+        ),
+      );
+      expect(await firstSubmit, isFalse);
+
+      final state = container.read(authControllerProvider);
+      expect(state.isLoading, isFalse);
+      expect(state.errorMessage, 'Invalid email or password.');
+    },
+  );
+
+  testWidgets(
+    'AuthScreen displays "Signing in..." and "Creating account..." alongside the loading indicator',
+    (tester) async {
+      final auth = _ConfigurableAuthService();
+      final billing = FakePlayBillingService();
+      final backend = FakeSubscriptionBackendDataSource(
+        sharedCallLog: billing.callLog,
+      );
+      addTearDown(() {
+        auth.dispose();
+        billing.dispose();
+        backend.dispose();
+      });
+
+      final signInCompleter = Completer<AuthUser>();
+      auth.onSignIn = ({required String email, required String password}) {
+        return signInCompleter.future;
+      };
+
+      final createCompleter = Completer<AuthUser>();
+      auth.onCreateUser = ({required String email, required String password}) {
+        return createCompleter.future;
+      };
+
+      await tester.pumpWidget(
+        buildAuthGateApp(auth: auth, billing: billing, backend: backend),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('auth_email_field')),
+        'alice@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const Key('auth_password_field')),
+        'password123',
+      );
+      await tester.tap(find.byKey(const Key('auth_submit_button')));
+      await tester.pump();
+
+      expect(find.text('Signing in...'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      signInCompleter.completeError(
+        const AuthFailure(
+          code: 'invalid-credential',
+          message: 'Invalid email or password.',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Signing in...'), findsNothing);
+      expect(find.text('Invalid email or password.'), findsOneWidget);
+
+      // Switch to Create Account mode and verify registration loading label.
+      await tester.tap(find.byKey(const Key('auth_mode_toggle_button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('auth_submit_button')));
+      await tester.pump();
+
+      expect(find.text('Creating account...'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      createCompleter.completeError(
+        const AuthFailure(
+          code: 'email-already-in-use',
+          message: 'An account already exists with this email address.',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Creating account...'), findsNothing);
+      expect(
+        find.text('An account already exists with this email address.'),
+        findsOneWidget,
+      );
     },
   );
 }
